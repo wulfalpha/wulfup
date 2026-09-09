@@ -30,7 +30,7 @@ unset _wulfup_lib
 [[ -n "${WULFUP_LIB_LOADED:-}" ]] || { echo "wulfup-lib.sh not found" >&2; exit 1; }
 
 progname="${0##*/}"
-VERSION="1.3.0"
+VERSION="1.3.1"
 
 # Platform detection
 PLATFORM=""
@@ -60,7 +60,7 @@ CACHE_LIMIT=""
 AUR_HELPER=""
 RUN_PACDIFF="no"
 RUN_SYNC="yes"
-UPDATE_KEYRINGS="yes"
+UPDATE_KEYRINGS="no"
 SKIP_PREVIEW="no"
 
 # macOS settings
@@ -138,7 +138,7 @@ print_settings() {
         step "  Min free space: $((MIN_FREE_BYTES / 1024 / 1024)) MiB"
     else
         step "  AUR helper: $AUR_HELPER"
-        step "  Update keyrings: $UPDATE_KEYRINGS"
+        step "  Pre-update keyring refresh: $UPDATE_KEYRINGS"
         step "  Preview updates: $([[ "$SKIP_PREVIEW" == yes ]] && echo no || echo yes)"
         step "  Run pacdiff: $RUN_PACDIFF"
         step "  Run sync: $RUN_SYNC"
@@ -185,17 +185,18 @@ check_lock_file() {
 #==============================================================================
 
 check_disk_space() {
-    step "Checking disk space..."
+    step "Performing basic package-cache disk space check..."
 
+    local cache_dir="/var/cache/pacman/pkg"
     local available
-    available=$(findmnt / -nbo avail)
+    available=$(findmnt --target "$cache_dir" -nbo avail)
     local available_mib=$((available / 1024 / 1024))
     local min_mib=$((MIN_FREE_BYTES / 1024 / 1024))
 
-    info "Available space on /: ${available_mib} MiB"
+    info "Available space on the filesystem containing $cache_dir: ${available_mib} MiB"
 
     if [[ $available -lt $MIN_FREE_BYTES ]]; then
-        warn "Low disk space! Less than ${min_mib} MiB available on root partition."
+        warn "Low disk space! Less than ${min_mib} MiB available for the package cache."
 
         local cache_size
         cache_size=$(du -sb /var/cache/pacman/pkg 2>/dev/null | awk '{print $1}' || echo 0)
@@ -223,10 +224,15 @@ check_databases() {
     local corrupted_files=()
     local f
 
+    if ! command -v bsdtar &>/dev/null; then
+        error "bsdtar is required to validate package databases"
+        return 1
+    fi
+
     shopt -s nullglob
     for f in "$db_dir"/*.{db,files}; do
-        if ! file "$f" | grep -qE '(gzip|Zstandard|XZ) compressed data'; then
-            corrupted_files+=("$f: $(file -b "$f")")
+        if ! bsdtar -tf "$f" &>/dev/null; then
+            corrupted_files+=("$f: archive could not be read")
         fi
     done
     shopt -u nullglob
@@ -242,6 +248,8 @@ check_databases() {
 }
 
 clear_databases() {
+    local full_upgrade="${1:-no}"
+
     warn "This will clear all package databases!"
     if ! confirm "Are you sure? [y/N] " no; then
         info "Aborted"
@@ -250,9 +258,16 @@ clear_databases() {
 
     run_sudo rm -rf /var/lib/pacman/sync
     success "Package databases cleared"
-    info "Running pacman -Syy to rebuild databases..."
-    # shellcheck disable=SC2046
-    run_sudo pacman -Syy $(pacman_noconfirm_args)
+    if [[ "$full_upgrade" == "yes" ]]; then
+        info "Rebuilding databases and performing a full system upgrade..."
+        # Never leave a standalone database refresh as a partial-upgrade state.
+        # shellcheck disable=SC2046
+        run_sudo pacman -Syyu $(pacman_noconfirm_args)
+    else
+        info "Running pacman -Syy to rebuild databases before the pending full upgrade..."
+        # shellcheck disable=SC2046
+        run_sudo pacman -Syy $(pacman_noconfirm_args)
+    fi
 }
 
 #==============================================================================
@@ -286,10 +301,53 @@ update_keyrings() {
 
     # shellcheck disable=SC2046
     if ! run_sudo pacman -Sy $(pacman_noconfirm_args) --needed "${installed_keyrings[@]}"; then
-        handle_failure "Keyring update failed"
+        return 1
     fi
 
     success "Keyrings updated"
+}
+
+is_keyring_trust_failure() {
+    local output_file="$1"
+
+    grep -Eqi \
+        'signature from .* is (unknown|marginal) trust|required key missing from keyring|unknown public key' \
+        "$output_file"
+}
+
+run_arch_system_upgrade() {
+    local attempt_log
+    attempt_log=$(mktemp "${TMPDIR:-/tmp}/wulfup-pacman.XXXXXX") || \
+        die "$WULFUP_EXIT_ERROR" "Could not create temporary pacman output log"
+
+    # Stable English output lets us recognize only the narrow class of trust
+    # failures that an installed keyring package can safely repair.
+    if run_sudo env LC_ALL=C pacman -Syu 2>&1 | tee "$attempt_log"; then
+        rm -f "$attempt_log"
+        return 0
+    fi
+
+    if [[ "$UPDATE_KEYRINGS" == "yes" ]] || ! is_keyring_trust_failure "$attempt_log"; then
+        rm -f "$attempt_log"
+        return 1
+    fi
+
+    warn "Pacman reported a missing or stale package-signing trust key."
+    if ! confirm "Update installed keyring packages and retry once? [Y/n] " yes; then
+        rm -f "$attempt_log"
+        return 1
+    fi
+
+    rm -f "$attempt_log"
+    if ! update_keyrings; then
+        error "Automatic keyring recovery failed"
+        return 1
+    fi
+
+    info "Retrying the full system upgrade after keyring recovery..."
+    # update_keyrings synchronized the databases, so -Su completes the
+    # documented keyring-first recovery sequence without another refresh.
+    run_sudo env LC_ALL=C pacman -Su
 }
 
 reset_keyrings() {
@@ -1103,13 +1161,17 @@ do_update_arch() {
 
     # Update keyrings first if enabled
     if [[ "$UPDATE_KEYRINGS" == "yes" ]]; then
-        update_keyrings
+        if ! update_keyrings; then
+            handle_failure "Keyring update failed"
+        fi
         echo
     fi
 
     # Full system update
     info "Synchronizing databases and updating system packages..."
-    run_sudo pacman -Syu
+    if ! run_arch_system_upgrade; then
+        die "$WULFUP_EXIT_ERROR" "Full system upgrade failed"
+    fi
     echo
 
     # AUR updates if helper available
@@ -1262,7 +1324,8 @@ ${BOLD}OPTIONS:${RESET}
     --doctor                Run package manager health checks
 
     ${BOLD}Update Options (Linux/Arch):${RESET}
-    --no-keyring            Skip keyring updates
+    --keys                  Update installed keyrings before upgrading (Arch only)
+    --no-keyring            Deprecated compatibility option (now the default)
     --no-preview            Skip checkupdates preview before updating
     --no-sync               Don't run 'sync' after update
     --sync                  Run 'sync' after update
@@ -1324,6 +1387,9 @@ ${BOLD}EXAMPLES:${RESET}
     $progname --helper yay --cache-limit 2 --pacdiff
 
     # Arch: fix keyring issues
+    $progname --keys
+
+    # Arch: completely reset damaged keyrings
     $progname --reset-keyrings
 
     # Arch: check for database corruption
@@ -1342,7 +1408,8 @@ ${BOLD}NOTES:${RESET}
     - All commands are shown before execution for transparency
     - Automatically detects platform and available package managers
     - Lock files and disk space are checked before updating (Linux)
-    - Keyrings are updated first to prevent signature errors (Arch)
+    - Arch keyrings are refreshed first only with --keys; recognized stale-trust
+      failures offer one keyring refresh and upgrade retry automatically
     - Debian/APT: checks dpkg database, repositories, held packages,
       Ubuntu Pro status, and services needing restart
     - Core pacman/AUR/apt steps fail fast; use --continue-on-error for optional steps
@@ -1417,6 +1484,9 @@ parse_args() {
                 RUN_DOCTOR="yes"
                 ;;
             # Linux/Arch options
+            --keys)
+                UPDATE_KEYRINGS="yes"
+                ;;
             --no-keyring)
                 UPDATE_KEYRINGS="no"
                 ;;
@@ -1509,7 +1579,7 @@ parse_args() {
                 fi
                 ;;
             --clear-databases)
-                clear_databases
+                clear_databases yes
                 exit 0
                 ;;
             --reset-keyrings)
@@ -1541,6 +1611,11 @@ main() {
 
     load_config
     parse_args "$@"
+
+    if [[ "$PLATFORM" != "arch" && "$UPDATE_KEYRINGS" == "yes" ]]; then
+        warn "--keys only applies to Arch-based systems; ignoring it."
+        UPDATE_KEYRINGS="no"
+    fi
 
     # Auto-detect AUR helper on Arch if not specified
     if [[ "$PLATFORM" == "arch" && -z "$AUR_HELPER" ]]; then
