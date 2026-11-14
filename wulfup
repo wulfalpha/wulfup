@@ -5,6 +5,153 @@
 
 set -euo pipefail
 
+progname="${0##*/}"
+VERSION="1.3.1"
+
+# Informational requests must work without logging, configuration, sudo, or a
+# supported package manager. Keep captured help plain for completion tools.
+BOLD=""
+RESET=""
+
+#==============================================================================
+# Usage information
+#==============================================================================
+
+usage() {
+    cat << EOF
+${BOLD}wulfup${RESET} - Transparent system updater for Arch Linux, Debian/Ubuntu, and macOS
+
+${BOLD}USAGE:${RESET}
+    $progname [OPTIONS]
+
+${BOLD}OPTIONS:${RESET}
+    -h, --help              Show this help message
+    -v, --version           Show version information
+
+    ${BOLD}Update Options (all platforms):${RESET}
+    --other                 Run wulfup-other script for additional updates
+    --yes                   Auto-answer wulfup's own prompts (not package manager's)
+    --continue-on-error     Warn and continue when optional steps fail
+
+    ${BOLD}Update Options (macOS):${RESET}
+    --pkg-manager <name>    Use specific package manager (brew, port, or both)
+    --no-casks              Skip Homebrew cask updates
+    --no-mas                Skip Mac App Store updates
+    --no-cleanup            Skip cleanup of old package versions
+    --doctor                Run package manager health checks
+
+    ${BOLD}Update Options (Linux/Arch):${RESET}
+    --keys                  Update installed keyrings before upgrading (Arch only)
+    --no-keyring            Deprecated compatibility option (now the default)
+    --no-preview            Skip checkupdates preview before updating
+    --no-sync               Don't run 'sync' after update
+    --sync                  Run 'sync' after update
+    --no-aur                Don't update AUR packages (use only pacman)
+    --helper <name>         Use specific AUR helper (yay, paru, or pacman)
+    --pacdiff               Run pacdiff after update to handle .pacnew files
+    --noconfirm             Pass --noconfirm to automated pacman steps (keyrings)
+
+    ${BOLD}Maintenance Options (Linux/Arch):${RESET}
+    --cache-limit <N>       Keep only N versions of each package (1-5)
+    --min-free-bytes <N>    Minimum free space in bytes (default: 1 GiB)
+
+    ${BOLD}Troubleshooting (Linux/Arch):${RESET}
+    --check-databases       Check if package databases are corrupted
+    --clear-databases       Clear and rebuild package databases
+    --reset-keyrings        Completely reset and reinitialize keyrings
+
+    ${BOLD}Update Options (Debian/APT):${RESET}
+    --nala                  Force use of nala (error if not installed)
+    --no-nala               Force use of apt-get even if nala is available
+    --force-phased          Include phased updates (Ubuntu only)
+    --changelog             Enable changelog viewing during upgrade
+    --clean-cache           Completely clean package cache (apt-get/nala clean)
+    --no-autoremove         Don't remove unnecessary packages
+    --no-autoclean          Don't clean obsolete package files
+    --no-held-check         Don't check for held packages
+
+    ${BOLD}System Health Checks (Debian/APT):${RESET}
+    --no-repo-check         Skip repository health checks
+    --no-kernel-check       Skip kernel update detection
+    --no-needrestart        Skip checking services needing restart
+    --no-ubuntu-pro         Skip Ubuntu Pro status check
+
+    ${BOLD}Notification Options (all platforms):${RESET}
+    --notify                Force desktop notification when complete
+    --no-notify             Disable desktop notification
+
+${BOLD}CONFIG:${RESET}
+    ~/.config/wulfup/config or /etc/wulfup.conf
+
+${BOLD}KEYRINGS SUPPORTED (Linux/Arch):${RESET}
+    - archlinux-keyring     (Arch Linux official)
+    - cachyos-keyring       (CachyOS)
+    - chaotic-keyring       (Chaotic-AUR)
+    - endeavouros-keyring   (EndeavourOS)
+    - rebornos-keyring      (RebornOS)
+
+${BOLD}EXAMPLES:${RESET}
+    # Basic system update (auto-detects platform)
+    $progname
+
+    # macOS: update only Homebrew
+    $progname --pkg-manager brew
+
+    # macOS: update with health check and additional updates
+    $progname --doctor --other
+
+    # Arch: update with AUR, clean cache, run pacdiff
+    $progname --helper yay --cache-limit 2 --pacdiff
+
+    # Arch: fix keyring issues
+    $progname --keys
+
+    # Arch: completely reset damaged keyrings
+    $progname --reset-keyrings
+
+    # Arch: check for database corruption
+    $progname --check-databases
+
+    # Debian/Ubuntu: update with nala and third-party packages
+    $progname --nala --other
+
+    # Debian/Ubuntu: include phased updates and view changelogs
+    $progname --force-phased --changelog
+
+    # Debian/Ubuntu: quick update, minimal checks
+    $progname --no-repo-check --no-kernel-check --no-needrestart
+
+${BOLD}NOTES:${RESET}
+    - All commands are shown before execution for transparency
+    - Automatically detects platform and available package managers
+    - Lock files and disk space are checked before updating (Linux)
+    - Arch keyrings are refreshed first only with --keys; recognized stale-trust
+      failures offer one keyring refresh and upgrade retry automatically
+    - Debian/APT: checks dpkg database, repositories, held packages,
+      Ubuntu Pro status, and services needing restart
+    - Core pacman/AUR/apt steps fail fast; use --continue-on-error for optional steps
+
+${BOLD}EXIT CODES:${RESET}
+    0  Success
+    1  General error
+    2  Precondition failed (lock, disk, databases)
+    3  User aborted
+
+EOF
+    exit 0
+}
+
+for _wulfup_arg in "$@"; do
+    case "$_wulfup_arg" in
+        -h|--help) usage ;;
+        -v|--version)
+            printf '%s version %s\n' "$progname" "$VERSION"
+            exit 0
+            ;;
+    esac
+done
+unset _wulfup_arg
+
 if [[ -z "${WULFUP_LOGGED:-}" ]]; then
     LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/wulfup"
     mkdir -p "$LOG_DIR"
@@ -28,9 +175,6 @@ for _wulfup_lib in "${SCRIPT_DIR}/wulfup-lib.sh" "/usr/lib/wulfup/wulfup-lib.sh"
 done
 unset _wulfup_lib
 [[ -n "${WULFUP_LIB_LOADED:-}" ]] || { echo "wulfup-lib.sh not found" >&2; exit 1; }
-
-progname="${0##*/}"
-VERSION="1.3.1"
 
 # Platform detection
 PLATFORM=""
@@ -1294,134 +1438,6 @@ do_update() {
             do_update_arch
             ;;
     esac
-}
-
-#==============================================================================
-# Usage information
-#==============================================================================
-
-usage() {
-    cat << EOF
-${BOLD}wulfup${RESET} - Transparent system updater for Arch Linux, Debian/Ubuntu, and macOS
-
-${BOLD}USAGE:${RESET}
-    $progname [OPTIONS]
-
-${BOLD}OPTIONS:${RESET}
-    -h, --help              Show this help message
-    -v, --version           Show version information
-
-    ${BOLD}Update Options (all platforms):${RESET}
-    --other                 Run wulfup-other script for additional updates
-    --yes                   Auto-answer wulfup's own prompts (not package manager's)
-    --continue-on-error     Warn and continue when optional steps fail
-
-    ${BOLD}Update Options (macOS):${RESET}
-    --pkg-manager <name>    Use specific package manager (brew, port, or both)
-    --no-casks              Skip Homebrew cask updates
-    --no-mas                Skip Mac App Store updates
-    --no-cleanup            Skip cleanup of old package versions
-    --doctor                Run package manager health checks
-
-    ${BOLD}Update Options (Linux/Arch):${RESET}
-    --keys                  Update installed keyrings before upgrading (Arch only)
-    --no-keyring            Deprecated compatibility option (now the default)
-    --no-preview            Skip checkupdates preview before updating
-    --no-sync               Don't run 'sync' after update
-    --sync                  Run 'sync' after update
-    --no-aur                Don't update AUR packages (use only pacman)
-    --helper <name>         Use specific AUR helper (yay, paru, or pacman)
-    --pacdiff               Run pacdiff after update to handle .pacnew files
-    --noconfirm             Pass --noconfirm to automated pacman steps (keyrings)
-
-    ${BOLD}Maintenance Options (Linux/Arch):${RESET}
-    --cache-limit <N>       Keep only N versions of each package (1-5)
-    --min-free-bytes <N>    Minimum free space in bytes (default: 1 GiB)
-
-    ${BOLD}Troubleshooting (Linux/Arch):${RESET}
-    --check-databases       Check if package databases are corrupted
-    --clear-databases       Clear and rebuild package databases
-    --reset-keyrings        Completely reset and reinitialize keyrings
-
-    ${BOLD}Update Options (Debian/APT):${RESET}
-    --nala                  Force use of nala (error if not installed)
-    --no-nala               Force use of apt-get even if nala is available
-    --force-phased          Include phased updates (Ubuntu only)
-    --changelog             Enable changelog viewing during upgrade
-    --clean-cache           Completely clean package cache (apt-get/nala clean)
-    --no-autoremove         Don't remove unnecessary packages
-    --no-autoclean          Don't clean obsolete package files
-    --no-held-check         Don't check for held packages
-
-    ${BOLD}System Health Checks (Debian/APT):${RESET}
-    --no-repo-check         Skip repository health checks
-    --no-kernel-check       Skip kernel update detection
-    --no-needrestart        Skip checking services needing restart
-    --no-ubuntu-pro         Skip Ubuntu Pro status check
-
-    ${BOLD}Notification Options (all platforms):${RESET}
-    --notify                Force desktop notification when complete
-    --no-notify             Disable desktop notification
-
-${BOLD}CONFIG:${RESET}
-    ~/.config/wulfup/config or /etc/wulfup.conf
-
-${BOLD}KEYRINGS SUPPORTED (Linux/Arch):${RESET}
-    - archlinux-keyring     (Arch Linux official)
-    - cachyos-keyring       (CachyOS)
-    - chaotic-keyring       (Chaotic-AUR)
-    - endeavouros-keyring   (EndeavourOS)
-    - rebornos-keyring      (RebornOS)
-
-${BOLD}EXAMPLES:${RESET}
-    # Basic system update (auto-detects platform)
-    $progname
-
-    # macOS: update only Homebrew
-    $progname --pkg-manager brew
-
-    # macOS: update with health check and additional updates
-    $progname --doctor --other
-
-    # Arch: update with AUR, clean cache, run pacdiff
-    $progname --helper yay --cache-limit 2 --pacdiff
-
-    # Arch: fix keyring issues
-    $progname --keys
-
-    # Arch: completely reset damaged keyrings
-    $progname --reset-keyrings
-
-    # Arch: check for database corruption
-    $progname --check-databases
-
-    # Debian/Ubuntu: update with nala and third-party packages
-    $progname --nala --other
-
-    # Debian/Ubuntu: include phased updates and view changelogs
-    $progname --force-phased --changelog
-
-    # Debian/Ubuntu: quick update, minimal checks
-    $progname --no-repo-check --no-kernel-check --no-needrestart
-
-${BOLD}NOTES:${RESET}
-    - All commands are shown before execution for transparency
-    - Automatically detects platform and available package managers
-    - Lock files and disk space are checked before updating (Linux)
-    - Arch keyrings are refreshed first only with --keys; recognized stale-trust
-      failures offer one keyring refresh and upgrade retry automatically
-    - Debian/APT: checks dpkg database, repositories, held packages,
-      Ubuntu Pro status, and services needing restart
-    - Core pacman/AUR/apt steps fail fast; use --continue-on-error for optional steps
-
-${BOLD}EXIT CODES:${RESET}
-    0  Success
-    1  General error
-    2  Precondition failed (lock, disk, databases)
-    3  User aborted
-
-EOF
-    exit 0
 }
 
 #==============================================================================
