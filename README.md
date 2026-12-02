@@ -1,6 +1,6 @@
 # wulfup
 
-A Bash updater for Arch Linux, Debian/Ubuntu, and macOS that shows update commands as it runs them. It brings package upgrades, maintenance checks, and optional developer-tool updates into one command.
+A Bash updater for Arch Linux, Debian/Ubuntu, and macOS that shows update commands as it runs them, with a PowerShell version for Windows. It brings package upgrades, maintenance checks, and optional developer-tool updates into one command.
 
 ## Supported platforms
 
@@ -9,6 +9,7 @@ A Bash updater for Arch Linux, Debian/Ubuntu, and macOS that shows update comman
 | Arch Linux and derivatives | `pacman`, with optional `paru` or `yay` | Checks locks, disk space, and package databases; upgrades system and AUR packages; optionally refreshes keyrings, trims the cache, and runs `pacdiff`. |
 | Debian / Ubuntu | `nala` when available, otherwise `apt-get` | Checks locks, dpkg state, repositories, and held packages; runs upgrade and full-upgrade; performs cleanup and checks for restart needs. |
 | macOS | Homebrew, MacPorts, or both | Updates packages, Homebrew casks, and Mac App Store apps through `mas` when installed; cleans up old versions; optionally runs health checks. |
+| Windows 11 ([PowerShell version](#windows)) | Scoop, Chocolatey, and WinGet, in any combination | Updates Scoop buckets and apps, Chocolatey packages, and user- and machine-scope WinGet packages; elevates through Windows `sudo` only when needed; cleans up old Scoop versions; reports pending reboots. |
 
 On Arch, helper detection prefers `paru`, then `yay`, and falls back to `pacman`. On macOS, both Homebrew and MacPorts are used when both are available, unless you select one.
 
@@ -183,6 +184,113 @@ Each integration defaults to enabled and skips when its required tools or files 
 | tmux plugins through TPM | `WULFUP_OTHER_TMUX` |
 
 Set a toggle to `"no"` to skip it. The npm integration skips global package trees under Homebrew or `/usr` and requires a writable user-managed global package directory.
+
+## Windows
+
+`wulfup.ps1`, `wulfup-other.ps1`, and `wulfup-lib.ps1` are a PowerShell version of the same tool. They use the same GNU-style flags, output style, and exit codes as the Bash scripts. They require PowerShell 7.2 or later on Windows 11.
+
+### Installation
+
+Copy the three `.ps1` files into one directory on your `PATH`, for example:
+
+```powershell
+git clone https://github.com/wulfalpha/wulfup.git
+cd wulfup
+New-Item -ItemType Directory -Force ~\.local\bin | Out-Null
+Copy-Item wulfup.ps1, wulfup-other.ps1, wulfup-lib.ps1 ~\.local\bin\
+```
+
+PowerShell runs `wulfup.ps1` when you type `wulfup` if that directory is on your `PATH`. If you download the files instead of cloning, run `Unblock-File` on them first.
+
+### Usage
+
+```powershell
+wulfup                      # Update Scoop, Chocolatey, and WinGet packages
+wulfup --other              # Also update developer tools
+wulfup --dry-run --other    # Show what would run without changing anything
+wulfup --no-choco --winget-user-only
+wulfup --help
+```
+
+Each package manager runs when it is installed, in this order:
+
+1. **Scoop**: `scoop update`, `scoop status`, `scoop update *`, then `scoop cleanup --all --cache`. Global apps are upgraded with `--global` when any are installed. `--doctor` runs `scoop checkup`.
+2. **Chocolatey**: `choco outdated` lists pending upgrades without elevation, then `choco upgrade all -y` runs through `sudo` only if there is something to upgrade.
+3. **WinGet**: user-scope packages are upgraded without elevation. Machine-scope packages are upgraded through `sudo`, and only when updates are pending.
+
+WinGet packages whose installed version cannot be determined are skipped, since WinGet would otherwise offer them on every run.
+
+### Elevation
+
+Run `wulfup` from a normal shell; it refuses to run elevated, like the Bash version refuses to run as root. Steps that need administrator rights run through [Windows `sudo`](https://learn.microsoft.com/windows/advanced-settings/sudo/), with one UAC prompt per elevated step.
+
+Enable sudo in its inline mode so elevated output appears in your terminal and in the log. Run this once from an administrator shell:
+
+```powershell
+sudo config --enable normal
+```
+
+In **Force New Window** mode the updates still run, but their output opens in a separate window and is not logged. If sudo is disabled or unavailable, `wulfup` skips the elevated steps with a warning.
+
+### Packages managed twice
+
+WinGet sees every program in Apps & Features, including programs installed by Chocolatey. To stop WinGet from upgrading a program another manager owns, or a program that updates itself, pin it:
+
+```powershell
+winget pin add --id LLVM.LLVM
+winget pin list
+```
+
+### Configuration
+
+Configuration is a PowerShell data file, parsed as data and never executed. The first existing file is used:
+
+1. `$env:XDG_CONFIG_HOME\wulfup\config.psd1` (default `~\.config\wulfup\config.psd1`)
+2. `$env:ProgramData\wulfup\config.psd1`
+
+Command-line options override configuration. Unknown keys are reported and ignored.
+
+```powershell
+@{
+    RUN_OTHER_UPDATES = 'yes'
+    CONTINUE_ON_ERROR = 'no'
+    SKIP_PREVIEW      = 'no'
+    RUN_CLEANUP       = 'yes'
+    RUN_DOCTOR        = 'no'
+    CHECK_REBOOT      = 'yes'
+    UPDATE_SCOOP      = 'yes'
+    UPDATE_CHOCO      = 'yes'
+    UPDATE_WINGET     = 'yes'
+    WINGET_MACHINE    = 'yes'   # 'no' is the same as --winget-user-only
+
+    # Additional updaters
+    WULFUP_OTHER_UV   = 'yes'
+    WULFUP_OTHER_DOOM = 'no'
+}
+```
+
+### Additional updates
+
+`wulfup --other` runs `wulfup-other.ps1`. Each integration defaults to enabled and skips when its tools are absent:
+
+| Integration | Configuration toggle |
+| --- | --- |
+| Rust toolchains through rustup | `WULFUP_OTHER_RUST` |
+| Cargo packages through cargo-update | `WULFUP_OTHER_CARGO` |
+| User-managed global npm packages | `WULFUP_OTHER_NPM` |
+| pipx packages | `WULFUP_OTHER_PIPX` |
+| uv tools and uv-managed Python versions | `WULFUP_OTHER_UV` |
+| Go tools through gup | `WULFUP_OTHER_GO` |
+| tldr cache | `WULFUP_OTHER_TLDR` |
+| Neovim plugins through lazy.nvim | `WULFUP_OTHER_LAZY_NVIM` |
+| Yazi plugins | `WULFUP_OTHER_YAZI` |
+| Doom Emacs | `WULFUP_OTHER_DOOM` |
+
+The npm integration skips global packages under `C:\Program Files`.
+
+### Logs
+
+Runs are recorded with `Start-Transcript` in `$env:XDG_STATE_HOME\wulfup\` (default `~\.local\state\wulfup\`). The exit codes are the same as the Bash scripts'.
 
 ## Logs and exit codes
 
