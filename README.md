@@ -202,6 +202,12 @@ Copy-Item wulfup.ps1, wulfup-other.ps1, wulfup-lib.ps1 ~\.local\bin\
 
 PowerShell runs `wulfup.ps1` when you type `wulfup` if that directory is on your `PATH`. If you download the files instead of cloning, run `Unblock-File` on them first.
 
+From Git Bash, cmd, or a scheduled task, start it through `pwsh`. `-NoProfile` skips your PowerShell profile, so it starts faster and its output isn't mixed in:
+
+```sh
+pwsh -NoProfile -File ./wulfup.ps1 --dry-run
+```
+
 ### Usage
 
 ```powershell
