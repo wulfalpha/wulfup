@@ -41,5 +41,39 @@ class WindowsInformationFlagsTest(unittest.TestCase):
                     self.assertFalse((root / 'state').exists())
 
 
+@unittest.skipUnless(PWSH and os.name == 'nt', 'needs pwsh on Windows')
+class WindowsConfigTest(unittest.TestCase):
+    """A Bash-style config must be reported, not silently ignored."""
+
+    def run_with_config(self, filename, content):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / 'config' / 'wulfup'
+            config.mkdir(parents=True)
+            (config / filename).write_text(content)
+            env = dict(os.environ,
+                       XDG_CONFIG_HOME=str(root / 'config'),
+                       XDG_STATE_HOME=str(root / 'state'),
+                       NO_COLOR='1')
+            env.pop('WULFUP_LOGGED', None)
+            updater = Path(__file__).resolve().parents[1] / 'wulfup.ps1'
+            return subprocess.run(
+                [PWSH, '-NoProfile', '-NonInteractive', '-File', str(updater),
+                 '--dry-run', '--no-scoop', '--no-choco', '--no-winget'],
+                env=env, capture_output=True, text=True, timeout=120)
+
+    def test_bash_style_config_is_reported(self):
+        result = self.run_with_config('config', 'RUN_OTHER_UPDATES="yes"\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('reads only config.psd1', result.stdout)
+        self.assertIn('Other updates:     no', result.stdout)
+
+    def test_psd1_config_is_loaded(self):
+        result = self.run_with_config('config.psd1', "@{ RUN_DOCTOR = 'yes' }\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Loaded config:', result.stdout)
+        self.assertNotIn('reads only config.psd1', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

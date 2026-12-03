@@ -254,7 +254,7 @@ Configuration is a PowerShell data file, parsed as data and never executed. The 
 1. `$env:XDG_CONFIG_HOME\wulfup\config.psd1` (default `~\.config\wulfup\config.psd1`)
 2. `$env:ProgramData\wulfup\config.psd1`
 
-Command-line options override configuration. Unknown keys are reported and ignored.
+Command-line options override configuration. Unknown keys are reported and ignored. The Bash scripts' `config` file is not read on Windows; if `wulfup` finds one and no `config.psd1`, it warns.
 
 ```powershell
 @{
