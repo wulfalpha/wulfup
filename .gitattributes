@@ -1,0 +1,3 @@
+# Keep LF everywhere: the Bash scripts break with CRLF (e.g. a Windows
+# checkout run from WSL), and PowerShell reads LF files fine.
+* text=auto eol=lf
