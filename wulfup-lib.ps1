@@ -103,6 +103,17 @@ function Import-WulfupConfig([string[]]$Allowed) {
         Write-Info "Loaded config: $file"
         return
     }
+
+    # No .psd1 found. A Bash-style `config` beside it is easy to mistake for
+    # a working Windows config, so say why it is not used.
+    foreach ($file in $candidates) {
+        $bashConfig = [IO.Path]::ChangeExtension($file, $null).TrimEnd('.')
+        if (Test-Path -LiteralPath $bashConfig -PathType Leaf) {
+            Write-Warn "Found $bashConfig, but on Windows wulfup reads only config.psd1."
+            Write-Warn "Create $file with your settings, e.g. @{ RUN_OTHER_UPDATES = 'yes' }"
+            return
+        }
+    }
 }
 
 # Record this run with Start-Transcript, unless a parent wulfup already is.
