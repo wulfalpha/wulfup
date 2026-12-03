@@ -271,9 +271,14 @@ function Update-Winget {
     # Packages whose version is unknown are left out (no --include-unknown);
     # they would otherwise be "upgraded" on every run. Pinned packages are
     # skipped by winget itself; pin anything another manager owns.
+    # `winget upgrade --all` prints the same table itself, so only show the
+    # user-scope listing when the upgrade won't run (dry run).
+    $showUser = $show -and $DRY_RUN -eq 'yes'
     Write-Step 'Checking user-scope packages...'
-    Write-Host "$($C.Green)$($C.Bold)`$$($C.Reset) winget upgrade --scope user"
-    if (Test-WingetUpdatesPending 'user' $show) {
+    if ($showUser) {
+        Write-Host "$($C.Green)$($C.Bold)`$$($C.Reset) winget upgrade --scope user"
+    }
+    if (Test-WingetUpdatesPending 'user' $showUser) {
         Write-Host ''
         Write-Step 'Upgrading user-scope packages...'
         if (-not (Invoke-WulfupCommand winget (@('upgrade', '--all', '--scope', 'user') + $WINGET_COMMON_ARGS))) {
