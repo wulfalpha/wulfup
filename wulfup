@@ -152,19 +152,6 @@ for _wulfup_arg in "$@"; do
 done
 unset _wulfup_arg
 
-if [[ -z "${WULFUP_LOGGED:-}" ]]; then
-    LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/wulfup"
-    mkdir -p "$LOG_DIR"
-    LOG_FILE="$LOG_DIR/$(basename "$0")-$(date +%Y%m%d-%H%M%S).log"
-    export WULFUP_LOGGED=1
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        exec script -q "$LOG_FILE" "$0" "$@"
-    else
-        printf -v _wulfup_cmd '%q ' "$0" "$@"
-        exec script -qc "$_wulfup_cmd" "$LOG_FILE"
-    fi
-fi
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for _wulfup_lib in "${SCRIPT_DIR}/wulfup-lib.sh" "/usr/lib/wulfup/wulfup-lib.sh"; do
     if [[ -f "$_wulfup_lib" ]]; then
@@ -175,6 +162,8 @@ for _wulfup_lib in "${SCRIPT_DIR}/wulfup-lib.sh" "/usr/lib/wulfup/wulfup-lib.sh"
 done
 unset _wulfup_lib
 [[ -n "${WULFUP_LIB_LOADED:-}" ]] || { echo "wulfup-lib.sh not found" >&2; exit 1; }
+
+start_logging "$@"
 
 # Platform detection
 PLATFORM=""
@@ -1227,7 +1216,7 @@ run_other_updates() {
         "/usr/bin/wulfup-other"; do
         if [[ -f "$other_script" ]]; then
             info "Running additional updates from $other_script..."
-            if ! AUTO_YES="$AUTO_YES" CONTINUE_ON_ERROR="$CONTINUE_ON_ERROR" PACMAN_NOCONFIRM="$PACMAN_NOCONFIRM" bash "$other_script"; then
+            if ! WULFUP_LOCK_PARENT="$$" AUTO_YES="$AUTO_YES" CONTINUE_ON_ERROR="$CONTINUE_ON_ERROR" PACMAN_NOCONFIRM="$PACMAN_NOCONFIRM" bash "$other_script"; then
                 handle_failure "Additional updates (wulfup-other) failed"
             fi
             return 0
@@ -1625,8 +1614,12 @@ main() {
         die "$WULFUP_EXIT_ERROR" "sudo is required but not found"
     fi
 
+    acquire_run_lock
+    prune_logs
     load_config
+    validate_config
     parse_args "$@"
+    validate_config
 
     if [[ "$PLATFORM" != "arch" && "$UPDATE_KEYRINGS" == "yes" ]]; then
         warn "--keys only applies to Arch-based systems; ignoring it."

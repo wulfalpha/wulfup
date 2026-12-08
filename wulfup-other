@@ -5,19 +5,6 @@
 
 set -euo pipefail
 
-if [[ -z "${WULFUP_LOGGED:-}" ]]; then
-    LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/wulfup"
-    mkdir -p "$LOG_DIR"
-    LOG_FILE="$LOG_DIR/$(basename "$0")-$(date +%Y%m%d-%H%M%S).log"
-    export WULFUP_LOGGED=1
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        exec script -q "$LOG_FILE" "$0" "$@"
-    else
-        printf -v _wulfup_cmd '%q ' "$0" "$@"
-        exec script -qc "$_wulfup_cmd" "$LOG_FILE"
-    fi
-fi
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for _wulfup_lib in "${SCRIPT_DIR}/wulfup-lib.sh" "/usr/lib/wulfup/wulfup-lib.sh"; do
     if [[ -f "$_wulfup_lib" ]]; then
@@ -28,6 +15,8 @@ for _wulfup_lib in "${SCRIPT_DIR}/wulfup-lib.sh" "/usr/lib/wulfup/wulfup-lib.sh"
 done
 unset _wulfup_lib
 [[ -n "${WULFUP_LIB_LOADED:-}" ]] || { echo "wulfup-lib.sh not found" >&2; exit 1; }
+
+start_logging "$@"
 
 # Updater toggles (override in ~/.config/wulfup/config)
 WULFUP_OTHER_HBLOCK="${WULFUP_OTHER_HBLOCK:-yes}"
@@ -51,6 +40,8 @@ run_updater() {
     local name="$1"
     shift
 
+    # Bash disables errexit inside this conditional: multi-step updaters must
+    # explicitly return failures before executing subsequent commands.
     if "$@"; then
         return 0
     fi
@@ -115,7 +106,7 @@ update_pacstall() {
     fi
 
     step "Updating Pacstall packages..."
-    run_cmd pacstall -Up
+    run_cmd pacstall -Up || return "$?"
     run_cmd pacstall -U
 }
 
@@ -137,7 +128,7 @@ update_appimage() {
     while IFS= read -r -d '' appimage; do
         found=1
         info "Updating $(basename "$appimage")..."
-        run_cmd appimageupdatetool "$appimage"
+        run_cmd appimageupdatetool "$appimage" || return "$?"
     done < <(find "$appimage_dir" -name '*.AppImage' -print0 2>/dev/null)
 
     if [[ $found -eq 0 ]]; then
@@ -159,8 +150,7 @@ update_doom_emacs() {
     for attempt in 1 2 3; do
         run_cmd doom up && break
         if [[ $attempt -eq 3 ]]; then
-            handle_failure "Doom Emacs upgrade (doom up)"
-            return
+            return 1
         fi
         warn "doom up failed (attempt $attempt/3), retrying in 5s..."
         sleep 5
@@ -341,7 +331,10 @@ update_yazi_plugins() {
 #==============================================================================
 
 main() {
+    acquire_run_lock
+    prune_logs
     load_config
+    validate_config
 
     info "Running additional package updates..."
     echo
