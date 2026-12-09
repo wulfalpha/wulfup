@@ -93,6 +93,32 @@ class EntrypointTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.trace.read_text().splitlines(), ['-Up', '-U'])
 
+    def test_uv_and_pipx_both_update(self):
+        self.stub('pipx', 'if [[ "$1" == list ]]; then echo "package example"; else echo "pipx $*" >> "$TRACE"; fi')
+        self.stub('uv', 'echo "uv $*" >> "$TRACE"')
+        self.env.pop('WULFUP_OTHER_UV')
+        result = self.run_script(WULFUP_OTHER_PIPX='yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(),
+                         ['pipx upgrade-all', 'uv tool upgrade --all'])
+
+    def test_uv_can_be_disabled_in_config(self):
+        self.stub('uv', 'echo unexpected >> "$TRACE"; exit 42')
+        self.config.write_text('WULFUP_OTHER_UV="no"\n')
+        result = self.run_script(WULFUP_OTHER_UV='yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.trace.exists())
+
+    def test_uv_failure_is_reported_and_can_continue(self):
+        self.stub('uv', 'echo "uv $*" >> "$TRACE"; exit 42')
+        self.stub('ya', 'echo "ya $*" >> "$TRACE"')
+        result = self.run_script(WULFUP_OTHER_UV='yes', WULFUP_OTHER_YAZI='yes',
+                                 CONTINUE_ON_ERROR='yes')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(),
+                         ['uv tool upgrade --all', 'ya pkg upgrade'])
+        self.assertIn('uv', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

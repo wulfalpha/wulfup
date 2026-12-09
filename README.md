@@ -179,6 +179,7 @@ Each integration defaults to enabled and skips when its required tools or files 
 | Rust toolchains through rustup | `WULFUP_OTHER_RUST` |
 | User-managed global npm packages | `WULFUP_OTHER_NPM` |
 | pipx packages | `WULFUP_OTHER_PIPX` |
+| uv tools | `WULFUP_OTHER_UV` |
 | Yazi plugins | `WULFUP_OTHER_YAZI` |
 | Cargo packages through cargo-update | `WULFUP_OTHER_CARGO` |
 | Go tools through gup | `WULFUP_OTHER_GO` |
@@ -187,6 +188,8 @@ Each integration defaults to enabled and skips when its required tools or files 
 | tmux plugins through TPM | `WULFUP_OTHER_TMUX` |
 
 Set a toggle to `"no"` to skip it. The npm integration skips global package trees under Homebrew or `/usr` and requires a writable user-managed global package directory.
+
+The uv integration runs `uv tool upgrade --all`. Both uv and pipx integrations can run together; disable either independently with its toggle.
 
 ## Windows
 

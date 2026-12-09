@@ -27,6 +27,7 @@ WULFUP_OTHER_LAZY_NVIM="${WULFUP_OTHER_LAZY_NVIM:-yes}"
 WULFUP_OTHER_RUST="${WULFUP_OTHER_RUST:-yes}"
 WULFUP_OTHER_NPM="${WULFUP_OTHER_NPM:-yes}"
 WULFUP_OTHER_PIPX="${WULFUP_OTHER_PIPX:-yes}"
+WULFUP_OTHER_UV="${WULFUP_OTHER_UV:-yes}"
 WULFUP_OTHER_YAZI="${WULFUP_OTHER_YAZI:-yes}"
 WULFUP_OTHER_CARGO="${WULFUP_OTHER_CARGO:-yes}"
 WULFUP_OTHER_GO="${WULFUP_OTHER_GO:-yes}"
@@ -253,6 +254,17 @@ update_pipx() {
     run_cmd pipx upgrade-all
 }
 
+update_uv() {
+    [[ "$WULFUP_OTHER_UV" == "yes" ]] || return 0
+
+    if ! command -v uv &>/dev/null; then
+        return 0
+    fi
+
+    step "Updating uv tools..."
+    run_cmd uv tool upgrade --all
+}
+
 update_cargo_packages() {
     [[ "$WULFUP_OTHER_CARGO" == "yes" ]] || return 0
 
@@ -349,6 +361,7 @@ main() {
     run_updater "rust" update_rust
     run_updater "npm" update_npm_globals
     run_updater "pipx" update_pipx
+    run_updater "uv" update_uv
     run_updater "yazi" update_yazi_plugins
     run_updater "cargo" update_cargo_packages
     run_updater "go" update_go_packages
