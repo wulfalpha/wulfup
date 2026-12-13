@@ -852,7 +852,10 @@ check_dpkg_database() {
     fi
 
     local broken_packages
-    broken_packages=$(dpkg -l | grep -E '^[iufphr][^i]' || true)
+    # Removed packages with residual configuration (rc) are healthy. Check
+    # actual incomplete states and the error flag, regardless of desired state.
+    broken_packages=$(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' | \
+                      awk 'substr($0, 2, 1) ~ /[HUFWt]/ || substr($0, 3, 1) == "R"' || true)
 
     if [[ -n "$broken_packages" ]]; then
         warn "Found packages in inconsistent state:"
@@ -1155,16 +1158,28 @@ check_kernel_updates_debian() {
 
     running_kernel=$(uname -r)
 
-    installed_kernel=$(dpkg -l | grep -E "^ii\s+linux-image-[0-9]" | \
-                       awk '{print $2}' | sed 's/linux-image-//' | \
-                       sort -V | tail -1 || echo "")
+    # Compare only the running flavour: Pi 2712 and v8 kernels can coexist,
+    # as can Debian/Ubuntu generic, cloud and other kernel flavours.
+    local kernel_flavour
+    kernel_flavour=$(printf '%s\n' "$running_kernel" | \
+                     sed -E 's/^[0-9][0-9.]*//; s/^-[0-9]+//')
+    installed_kernel=$(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' 'linux-image-*' 2>/dev/null | \
+                       awk '$1 == "ii" {print $2}' | \
+                       sed -E 's/:.*$//; s/^linux-image-//' | \
+                       awk -v flavour="$kernel_flavour" '
+                           /^[0-9]/ {
+                               suffix = $0
+                               sub(/^[0-9][0-9.]*/, "", suffix)
+                               sub(/^-[0-9]+/, "", suffix)
+                               if (suffix == flavour) print
+                           }' | sort -V | tail -1 || true)
 
     info "Running kernel: $running_kernel"
 
     if [[ -n "$installed_kernel" ]]; then
         info "Latest installed: $installed_kernel"
 
-        if [[ "$running_kernel" != "$installed_kernel" ]]; then
+        if dpkg --compare-versions "$installed_kernel" gt "$running_kernel"; then
             warn "A newer kernel is installed but not running"
             warn "A reboot is recommended to use: $installed_kernel"
             echo >&2
